@@ -1,0 +1,33 @@
+[project]
+name = "inference-lab"
+version = "0.1.0"
+description = "A cross-platform toolkit for running, benchmarking, and evaluating local LLMs across Apple Silicon and NVIDIA GPUs."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Karthik", email = "307516+codespider@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/codespider/inference-lab"
+Repository = "https://github.com/codespider/inference-lab"
+Issues = "https://github.com/codespider/inference-lab/issues"
+
+[project.scripts]
+inference-lab = "inference_lab:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+

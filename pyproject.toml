@@ -22,6 +22,16 @@ Issues = "https://github.com/codespider/inference-lab/issues"
 [project.scripts]
 inference-lab = "inference_lab:main"
 
+[project.optional-dependencies]
+mlx = [
+    "huggingface-hub>=2.8.0 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "mlx-lm>=0.32.2 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
+ui = [
+    "markdown-it-py>=4.4.0",
+    "streamlit>=1.69.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
@@ -34,3 +44,21 @@ dev = [
     "ruff>=0.17.7",
 ]
 
+
+[[tool.mypy.overrides]]
+module = [
+    "mlx",
+    "mlx.*",
+    "mlx_lm",
+    "mlx_lm.*",
+    "huggingface_hub",
+    "huggingface_hub.*",
+    "markdown_it",
+    "markdown_it.*",
+    "streamlit",
+    "streamlit.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+markers = ["ui: tests that need the optional Streamlit extra"]

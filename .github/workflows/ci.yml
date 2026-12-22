@@ -28,3 +28,31 @@ jobs:
       - run: uv run --no-sync mypy src tests
       - run: uv run --no-sync pytest -q
       - run: uv build
+
+  streamlit-ui:
+    name: Streamlit integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # A missing Streamlit must fail the UI tests rather than skip them.
+      INFERENCE_LAB_REQUIRE_UI: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv sync --locked --python 3.14 --extra ui
+      - run: uv run --no-sync mypy src tests
+      - run: uv run --no-sync pytest -m ui -q --junitxml=ui-tests.xml
+      - name: Require UI tests to have run, with none skipped
+        run: |
+          uv run --no-sync python -c "
+          import xml.etree.ElementTree as ET
+          suite = ET.parse('ui-tests.xml').getroot().find('testsuite')
+          tests, skipped = int(suite.get('tests')), int(suite.get('skipped'))
+          print(f'ui tests: {tests}, skipped: {skipped}')
+          assert tests > 0 and skipped == 0
+          "

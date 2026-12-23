@@ -14,6 +14,7 @@ nicety layered on top, resolved with a CommonMark parser so reference-style
 images show their real address.
 """
 
+import bisect
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -24,15 +25,23 @@ from markdown_it.common.utils import normalizeReference
 
 WORD_JOINER = "\u2060"
 
-_CODE_SPAN = re.compile(
-    r"(?<![\\`])(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL
-)
-_ALT = r"(?:[^\[\]\\]|\\.|\[[^\]]*\])*"
+# Every pattern here is linear: alternatives start with distinct characters
+# and nesting is bounded (two levels), with the innermost level unable to
+# contain its own opening delimiter, so a failed attempt never rescans text
+# beyond the next few brackets or parentheses.
+_TICKS = re.compile(r"`+")
+_BLANK_LINE = re.compile(r"(?=\n[ \t]*\n)")
+_BRACKETS = r"\[(?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*\])*\]"
+_ALT = r"(?:[^\[\]\\]|\\.|" + _BRACKETS + r")*"
+_PARENS = r"\((?:[^()\\]|\\.|\((?:[^()\\]|\\.)*\))*\)"
+# ``<...>`` destinations may hold unbalanced parentheses; ``<`` is excluded
+# from the plain alternative so the two cannot match the same text.
+_DESTINATION = r"(?:<[^<>\n]*>)?(?:[^()<\\]|\\.|" + _PARENS + r")*"
 _INLINE_IMAGE = re.compile(
-    r"!\[(" + _ALT + r")\]\(((?:[^()\\]|\\.|\([^)]*\))*)\)", re.DOTALL
+    r"!\[(" + _ALT + r")\]\((" + _DESTINATION + r")\)", re.DOTALL
 )
 # Full ``![alt][label]``, collapsed ``![alt][]`` and shortcut ``![alt]``.
-_REFERENCE_IMAGE = re.compile(r"!\[(" + _ALT + r")\](?:\[([^\]]*)\])?(?![(\[:])")
+_REFERENCE_IMAGE = re.compile(r"!\[(" + _ALT + r")\](?:\[([^\[\]]*)\])?(?![(\[:])")
 
 
 @dataclass(frozen=True)
@@ -56,6 +65,37 @@ def _plain(text: str) -> str:
 def _placeholder(alt: str, url: str) -> str:
     parts = [f"`{p}`" for p in (_plain(alt), _plain(url)) if p]
     return "Image not loaded: " + " ".join(parts) if parts else "Image not loaded"
+
+
+def _code_spans(text: str) -> list[tuple[int, int]]:
+    """Inline code spans as ``(start, end)``, in O(n log n).
+
+    A span opens at a backtick run not preceded by a backslash and closes at
+    the next run of the same length, unless a blank line comes first. An
+    unmatched run is literal text, and scanning resumes after it.
+    """
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(text)]
+    blanks = [m.start() for m in _BLANK_LINE.finditer(text)]
+    following: list[int | None] = [None] * len(runs)
+    latest: dict[int, int] = {}
+    for i in range(len(runs) - 1, -1, -1):
+        length = runs[i][1] - runs[i][0]
+        following[i] = latest.get(length)
+        latest[length] = i
+    spans = []
+    i = 0
+    while i < len(runs):
+        start, end = runs[i]
+        j = following[i]
+        if j is not None and (start == 0 or text[start - 1] != "\\"):
+            close_start, close_end = runs[j]
+            k = bisect.bisect_left(blanks, end)
+            if k == len(blanks) or blanks[k] >= close_start:
+                spans.append((start, close_end))
+                i = j + 1
+                continue
+        i += 1
+    return spans
 
 
 def _with_placeholders(text: str, references: dict[str, Any]) -> str:
@@ -85,10 +125,10 @@ def _with_placeholders(text: str, references: dict[str, Any]) -> str:
 
     out: list[str] = []
     last = 0
-    for span in _CODE_SPAN.finditer(text):
-        out.append(outside_code(text[last : span.start()]))
-        out.append(span.group(0))
-        last = span.end()
+    for start, end in _code_spans(text):
+        out.append(outside_code(text[last:start]))
+        out.append(text[start:end])
+        last = end
     out.append(outside_code(text[last:]))
     return "".join(out)
 

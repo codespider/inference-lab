@@ -1,6 +1,9 @@
 """Markdown safety; needs the optional ``ui`` extra (markdown-it-py)."""
 
 import os
+import random
+import re
+import time
 from typing import Any
 
 import pytest
@@ -10,6 +13,7 @@ if os.environ.get("INFERENCE_LAB_REQUIRE_UI") != "1":
 
 from markdown_it import MarkdownIt
 
+from inference_lab import markdown_safety
 from inference_lab.markdown_safety import WORD_JOINER, Part, safe_parts
 
 pytestmark = pytest.mark.ui
@@ -196,3 +200,67 @@ def test_placeholder_shows_the_full_destination(text: str, shown: str) -> None:
 def test_safe_parts_keeps_no_process_wide_cache() -> None:
     """RE-002: message text must not outlive its session in a shared cache."""
     assert not hasattr(safe_parts, "cache_info")
+
+
+# The previous code-span regex, kept only as an oracle on short inputs: it
+# needs polynomial time on long backtick-heavy text (CodeQL py/polynomial-redos).
+_OLD_CODE_SPAN = re.compile(
+    r"(?<![\\`])(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL
+)
+
+
+def test_code_spans_match_the_previous_definition() -> None:
+    rng = random.Random(1)
+    for _ in range(20000):
+        text = "".join(
+            rng.choice("``` a\\\n\t![]()") for _ in range(rng.randint(0, 30))
+        )
+        expected = [(m.start(), m.end()) for m in _OLD_CODE_SPAN.finditer(text)]
+        assert markdown_safety._code_spans(text) == expected, repr(text)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "`",
+        "`x",
+        "`" + "``",
+        "` \n",
+        "![",
+        "![a](",
+        "![[",
+        "![a][",
+        "![[[",
+        "![a](((",
+        "![a](<",
+        "![a](<(",
+        "![a](\\(",
+    ],
+)
+def test_hostile_input_takes_linear_time(unit: str) -> None:
+    def cost(n: int) -> float:
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            markdown_safety._with_placeholders(unit * n, {})
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small, large = cost(5000), cost(20000)
+    # 4x the input: linear is about 4x, the old quadratic patterns were 16x.
+    assert large < max(10 * small, 0.05)
+
+
+@pytest.mark.parametrize(
+    ("text", "url"),
+    [
+        ("![a [b [c]]](x)", "x"),
+        ("![a](<https://example.invalid/a((b))>)", "https://example.invalid/a((b))"),
+        ("![a](<https://example.invalid/a(b>)", "https://example.invalid/a(b"),
+        ("![a](https://example.invalid/a((b)))", "https://example.invalid/a((b))"),
+    ],
+)
+def test_nested_brackets_and_parentheses_get_a_placeholder(text: str, url: str) -> None:
+    (part,) = safe_parts(text)
+    assert part.text.startswith("Image not loaded:"), part.text
+    assert url in part.text

@@ -10,4 +10,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # One PR per codespider/.github release.
+      shared-ci:
+        patterns: ["codespider/.github*"]
 

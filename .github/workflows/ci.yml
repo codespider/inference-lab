@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # One group per pull request, so a newer commit cancels the superseded run.
+  # Pushes, manual runs and other events get a unique group (run_id) and are
+  # never cancelled. The workflow name keeps groups apart from other workflows.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality:
     name: Python quality
@@ -56,3 +63,47 @@ jobs:
           print(f'ui tests: {tests}, skipped: {skipped}')
           assert tests > 0 and skipped == 0
           "
+
+  ci-result:
+    name: CI result
+    # always(): a skipped aggregate would count as passing in branch
+    # protection, so it must run (and fail) even when its needs did not pass.
+    if: ${{ always() }}
+    # Required jobs. Keep this list and REQUIRED_JOBS below identical.
+    needs: [quality, streamlit-ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # Fails closed: an empty list, a mismatch between needs and
+      # REQUIRED_JOBS, or any result other than "success" (failure,
+      # cancelled, skipped, missing, empty, unknown) fails this check.
+      - name: Check required jobs
+        shell: bash
+        env:
+          REQUIRED_JOBS: quality streamlit-ui
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          read -r -a required <<< "${REQUIRED_JOBS}"
+          if [ "${#required[@]}" -eq 0 ]; then
+            echo "::error title=CI result::No required jobs are configured."
+            exit 1
+          fi
+          declared="$(jq -r 'keys | join(" ")' <<< "${NEEDS_JSON}")"
+          expected="$(printf '%s\n' "${required[@]}" | LC_ALL=C sort | paste -sd ' ' -)"
+          if [ "${declared}" != "${expected}" ]; then
+            echo "::error title=CI result::needs (${declared}) does not match REQUIRED_JOBS (${expected})."
+            exit 1
+          fi
+          failed=0
+          for job in "${required[@]}"; do
+            result="$(jq -r --arg job "${job}" '.[$job].result // "missing"' <<< "${NEEDS_JSON}")"
+            if [ "${result}" = "success" ]; then
+              echo "${job}: success"
+            else
+              echo "::error title=CI result::Required job '${job}' finished with '${result:-empty}'."
+              failed=1
+            fi
+          done
+          exit "${failed}"

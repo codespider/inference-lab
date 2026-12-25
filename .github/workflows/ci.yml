@@ -21,6 +21,8 @@ jobs:
     name: Python quality
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.14"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,12 +31,13 @@ jobs:
         with:
           version: "0.14.0"
           enable-cache: false
-      - run: uv sync --locked --python 3.14
-      - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync ruff format --check .
-      - run: uv run --no-sync mypy src tests
-      - run: uv run --no-sync pytest -q
-      - run: uv build
+      - uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+      - run: just sync
+      - run: just lint
+      - run: just format-check
+      - run: just typecheck
+      - run: just test
+      - run: just build
 
   streamlit-ui:
     name: Streamlit integration
@@ -43,6 +46,7 @@ jobs:
     env:
       # A missing Streamlit must fail the UI tests rather than skip them.
       INFERENCE_LAB_REQUIRE_UI: "1"
+      UV_PYTHON: "3.14"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,59 +55,25 @@ jobs:
         with:
           version: "0.14.0"
           enable-cache: false
-      - run: uv sync --locked --python 3.14 --extra ui
-      - run: uv run --no-sync mypy src tests
-      - run: uv run --no-sync pytest -m ui -q --junitxml=ui-tests.xml
-      - name: Require UI tests to have run, with none skipped
-        run: |
-          uv run --no-sync python -c "
-          import xml.etree.ElementTree as ET
-          suite = ET.parse('ui-tests.xml').getroot().find('testsuite')
-          tests, skipped = int(suite.get('tests')), int(suite.get('skipped'))
-          print(f'ui tests: {tests}, skipped: {skipped}')
-          assert tests > 0 and skipped == 0
-          "
+      - uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+      - run: just sync-ui
+      - name: Type checks with the UI extra (just typecheck-ui)
+        run: just typecheck-ui
+      # Requires the UI tests to have run, with none skipped (see the recipe).
+      - name: UI integration tests (just test-ui)
+        run: just test-ui
 
   ci-result:
     name: CI result
     # always(): a skipped aggregate would count as passing in branch
     # protection, so it must run (and fail) even when its needs did not pass.
     if: ${{ always() }}
-    # Required jobs. Keep this list and REQUIRED_JOBS below identical.
     needs: [quality, streamlit-ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      # Fails closed: an empty list, a mismatch between needs and
-      # REQUIRED_JOBS, or any result other than "success" (failure,
-      # cancelled, skipped, missing, empty, unknown) fails this check.
-      - name: Check required jobs
-        shell: bash
-        env:
-          REQUIRED_JOBS: quality streamlit-ui
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          read -r -a required <<< "${REQUIRED_JOBS}"
-          if [ "${#required[@]}" -eq 0 ]; then
-            echo "::error title=CI result::No required jobs are configured."
-            exit 1
-          fi
-          declared="$(jq -r 'keys | join(" ")' <<< "${NEEDS_JSON}")"
-          expected="$(printf '%s\n' "${required[@]}" | LC_ALL=C sort | paste -sd ' ' -)"
-          if [ "${declared}" != "${expected}" ]; then
-            echo "::error title=CI result::needs (${declared}) does not match REQUIRED_JOBS (${expected})."
-            exit 1
-          fi
-          failed=0
-          for job in "${required[@]}"; do
-            result="$(jq -r --arg job "${job}" '.[$job].result // "missing"' <<< "${NEEDS_JSON}")"
-            if [ "${result}" = "success" ]; then
-              echo "${job}: success"
-            else
-              echo "::error title=CI result::Required job '${job}' finished with '${result:-empty}'."
-              failed=1
-            fi
-          done
-          exit "${failed}"
+      - uses: codespider/.github/.github/actions/ci-result@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+        with:
+          required-jobs: quality streamlit-ui
+          needs-json: ${{ toJSON(needs) }}

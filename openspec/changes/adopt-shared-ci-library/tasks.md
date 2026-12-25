@@ -11,5 +11,5 @@
 ## 3. Hosted verification (after `codespider/.github` v0.1.0 is published)
 
 - [x] 3.1 Pin the v0.1.0 release SHA (da0a35cc1ec561117477b1a9f42c96869c4a75b1)
-- [ ] 3.2 Confirm the PR shows `Python quality`, `Streamlit integration` and a check named exactly `CI result`, all passing
-- [ ] 3.3 Confirm a failing `streamlit-ui` makes `CI result` fail
+- [x] 3.2 Confirm the PR shows `Python quality`, `Streamlit integration` and a check named exactly `CI result`, all passing (verified on PR #7, run 51839671226: all jobs and `CI result` passed)
+- [ ] 3.3 Confirm a failing `streamlit-ui` makes `CI result` fail (not exercised in this repository; the shared action's failure paths were validated in the publisher pilot)
